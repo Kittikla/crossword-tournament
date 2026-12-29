@@ -937,12 +937,26 @@ async function openShareModal() {
   const modal = document.getElementById('share-modal');
   document.getElementById('share-div-name').textContent = div.name;
   const input = document.getElementById('share-url-input');
-  input.value = 'กำลังสร้างลิงก์...';
+  input.value = 'กำลังสร้างลิงก์สั้น...';
   document.getElementById('share-file-warning').style.display =
     window.location.protocol === 'file:' ? 'block' : 'none';
   modal.classList.add('open');
   modal.setAttribute('aria-hidden', 'false');
-  input.value = await buildShareUrl();
+
+  const longUrl = await buildShareUrl();
+  if (longUrl.startsWith('http')) {
+    try {
+      const res = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`);
+      const data = await res.json();
+      if (data.shorturl) {
+        input.value = data.shorturl;
+        return;
+      }
+    } catch {
+      // Fallback to compressed URL if offline or blocked
+    }
+  }
+  input.value = longUrl;
 }
 
 let sharedData = null;
@@ -1499,32 +1513,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-preview-share').addEventListener('click', () => {
     const url = document.getElementById('share-url-input').value;
     window.open(url, '_blank', 'noopener');
-  });
-  document.getElementById('btn-shorten-url').addEventListener('click', async () => {
-    const input = document.getElementById('share-url-input');
-    const btn = document.getElementById('btn-shorten-url');
-    const longUrl = input.value;
-    if (!longUrl || !longUrl.startsWith('http')) {
-      showToast('ต้องเปิดผ่านเว็บออนไลน์ (https://) ก่อนจึงจะย่อลิงก์สั้นได้');
-      return;
-    }
-    btn.disabled = true;
-    btn.textContent = 'กำลังย่อลิงก์...';
-    try {
-      const res = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`);
-      const data = await res.json();
-      if (data.shorturl) {
-        input.value = data.shorturl;
-        showToast('ย่อลิงก์สั้นเรียบร้อย!');
-      } else {
-        throw new Error(data.errormessage || 'failed');
-      }
-    } catch {
-      showToast('ย่อลิงก์ไม่สำเร็จ (ใช้ลิงก์แบบบีบอัดด้านบนแทนได้เลย)');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '✂️ ย่อลิงก์ให้สั้นลง';
-    }
   });
 
   // Public viewer controls (ct-we.com style)
