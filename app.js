@@ -932,6 +932,76 @@ async function buildShareUrl() {
   return `${base}${prefix}${data}`;
 }
 
+function jsonpShorten(endpoint, longUrl, timeoutMs = 4500) {
+  return new Promise((resolve, reject) => {
+    const cbName = `__urlShortCb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      delete window[cbName];
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('timeout'));
+    }, timeoutMs);
+
+    window[cbName] = (data) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      if (data && data.shorturl) resolve(data.shorturl);
+      else reject(new Error(data?.errormessage || 'no shorturl'));
+    };
+
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('script error'));
+    };
+
+    script.src = `${endpoint}?format=json&callback=${cbName}&url=${encodeURIComponent(longUrl)}`;
+    document.head.appendChild(script);
+  });
+}
+
+async function shortenUrlAuto(longUrl) {
+  // 1. Try is.gd via JSONP (bypasses browser CORS restriction)
+  try {
+    return await jsonpShorten('https://is.gd/create.php', longUrl);
+  } catch {}
+
+  // 2. Try v.gd via JSONP
+  try {
+    return await jsonpShorten('https://v.gd/create.php', longUrl);
+  } catch {}
+
+  // 3. Try spoo.me via CORS POST
+  try {
+    const res = await fetch('https://spoo.me/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({ url: longUrl }),
+    });
+    const data = await res.json();
+    if (data && data.short_url) return data.short_url;
+  } catch {}
+
+  return longUrl;
+}
+
+let currentLongShareUrl = '';
+
 async function openShareModal() {
   const div = getDivision();
   const modal = document.getElementById('share-modal');
@@ -944,19 +1014,12 @@ async function openShareModal() {
   modal.setAttribute('aria-hidden', 'false');
 
   const longUrl = await buildShareUrl();
+  currentLongShareUrl = longUrl;
   if (longUrl.startsWith('http')) {
-    try {
-      const res = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`);
-      const data = await res.json();
-      if (data.shorturl) {
-        input.value = data.shorturl;
-        return;
-      }
-    } catch {
-      // Fallback to compressed URL if offline or blocked
-    }
+    input.value = await shortenUrlAuto(longUrl);
+  } else {
+    input.value = longUrl;
   }
-  input.value = longUrl;
 }
 
 let sharedData = null;
@@ -1511,8 +1574,9 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('คัดลอกลิงก์ดูคะแนนแล้ว');
   });
   document.getElementById('btn-preview-share').addEventListener('click', () => {
-    const url = document.getElementById('share-url-input').value;
-    window.open(url, '_blank', 'noopener');
+    const val = document.getElementById('share-url-input').value;
+    const url = val.startsWith('http') || val.startsWith('file:') ? val : currentLongShareUrl;
+    if (url) window.open(url, '_blank', 'noopener');
   });
 
   // Public viewer controls (ct-we.com style)
