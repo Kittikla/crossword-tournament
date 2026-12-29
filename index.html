@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crossword Tournament Manager — ระบบจัดการแข่งขันครอสเวิร์ด</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="tile-logo" aria-hidden="true">
+          <span>C</span><sub>3</sub>
+        </div>
+        <div>
+          <h1 id="tournament-title-display" contenteditable="true" title="คลิกเพื่อแก้ไขชื่อรายการแข่งขัน">การแข่งขันครอสเวิร์ด ประจำปี 2026</h1>
+          <p class="subtitle">ระบบประกบคู่ • กรอกคะแนน • ประกาศผลเรียลไทม์</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="division-picker">
+          <label for="division-select">รุ่น:</label>
+          <select id="division-select"></select>
+          <button id="btn-add-division" class="btn btn-ghost btn-sm" title="เพิ่มรุ่นการแข่งขัน">+ รุ่น</button>
+        </div>
+        <button id="btn-share-link" class="btn btn-primary">
+          <span class="icon">🔗</span> ส่งลิงก์ดูคะแนน
+        </button>
+        <button id="btn-projector" class="btn btn-accent">
+          <span class="icon">📺</span> จอประกาศผล
+        </button>
+        <button id="btn-export-menu" class="btn btn-outline">
+          <span class="icon">💾</span> สำรอง/ส่งออก
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="players" role="tab">
+        <span class="tab-num">1</span> ผู้เข้าแข่งขัน
+        <span class="badge" id="badge-players">0</span>
+      </button>
+      <button class="tab" data-tab="pairings" role="tab">
+        <span class="tab-num">2</span> ประกบคู่ &amp; กรอกคะแนน
+        <span class="badge" id="badge-rounds">0 รอบ</span>
+      </button>
+      <button class="tab" data-tab="standings" role="tab">
+        <span class="tab-num">3</span> ตารางคะแนน &amp; ประกาศผล
+      </button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- TAB 1: PLAYERS -->
+      <section id="tab-players" class="tab-panel active">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>เพิ่มผู้เข้าแข่งขัน</h2>
+              <button id="btn-load-demo" class="btn btn-ghost btn-sm">โหลดรายชื่อตัวอย่าง</button>
+            </div>
+            <form id="add-player-form" class="form-stack">
+              <div class="form-row">
+                <div class="field">
+                  <label for="player-name">ชื่อ-นามสกุล / ชื่อทีม *</label>
+                  <input id="player-name" type="text" placeholder="เช่น ด.ช. กิตติพงศ์ ใจดี" required />
+                </div>
+                <div class="field">
+                  <label for="player-org">โรงเรียน / สังกัด</label>
+                  <input id="player-org" type="text" placeholder="เช่น ร.ร.สวนกุหลาบวิทยาลัย" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">+ เพิ่มผู้เข้าแข่งขัน</button>
+            </form>
+
+            <hr class="divider" />
+
+            <div class="bulk-section">
+              <label for="bulk-players">เพิ่มหลายคนพร้อมกัน (1 บรรทัดต่อ 1 คน รูปแบบ: <code>ชื่อ, สังกัด</code>)</label>
+              <textarea id="bulk-players" rows="4" placeholder="สมชาย ใจดี, ร.ร.เตรียมอุดม&#10;สมหญิง รักเรียน, ร.ร.สาธิต&#10;ณัฐพล เก่งคำ, ร.ร.บดินทรเดชา"></textarea>
+              <button id="btn-bulk-add" class="btn btn-outline btn-sm">นำเข้ารายชื่อทั้งหมด</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>รายชื่อผู้เข้าแข่งขัน (<span id="player-count">0</span> คน)</h2>
+              <div class="header-tools">
+                <input id="player-search" type="search" class="input-sm" placeholder="ค้นหาชื่อ/สังกัด..." />
+                <button id="btn-clear-players" class="btn btn-danger-ghost btn-sm">ล้างทั้งหมด</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 52px;">#</th>
+                    <th>ชื่อ-นามสกุล</th>
+                    <th>โรงเรียน / สังกัด</th>
+                    <th style="width: 90px; text-align: right;">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody id="players-tbody">
+                  <tr>
+                    <td colspan="4" class="empty-state">ยังไม่มีรายชื่อผู้เข้าแข่งขัน — เพิ่มรายชื่อทางซ้าย หรือกด "โหลดรายชื่อตัวอย่าง"</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: PAIRINGS & SCORING -->
+      <section id="tab-pairings" class="tab-panel">
+        <div class="card control-bar">
+          <div class="round-controls">
+            <div class="round-pills" id="round-pills"></div>
+            <div class="new-round-box">
+              <select id="pairing-method" title="รูปแบบการประกบคู่">
+                <option value="swiss">Swiss System (ชนะเท่ากันเจอกัน ไม่ซ้ำคู่)</option>
+                <option value="random">สุ่มประกบคู่ (Random — เหมาะกับรอบ 1)</option>
+                <option value="koth">King of the Hill (อันดับ 1 เจอ 2, 3 เจอ 4)</option>
+              </select>
+              <button id="btn-generate-round" class="btn btn-primary">+ สร้างรอบประกบคู่ใหม่</button>
+            </div>
+          </div>
+
+          <div class="round-meta" id="round-meta" style="display: none;">
+            <div class="progress-wrap">
+              <span id="round-progress-text">กรอกคะแนนแล้ว 0 / 0 โต๊ะ</span>
+              <div class="progress-bar"><div id="round-progress-fill" class="progress-fill"></div></div>
+            </div>
+            <div class="round-actions">
+              <input id="pairing-search" type="search" class="input-sm" placeholder="ค้นหาโต๊ะ / ชื่อ..." />
+              <button id="btn-print-pairings" class="btn btn-outline btn-sm">🖨️ พิมพ์ใบประกบคู่</button>
+              <button id="btn-delete-round" class="btn btn-danger-ghost btn-sm">ลบรอบนี้</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="pairings-container" class="pairings-grid">
+          <div class="card empty-card">
+            <div class="empty-icon">🎲</div>
+            <h3>ยังไม่ได้สร้างรอบการแข่งขัน</h3>
+            <p>เลือกรูปแบบการประกบคู่ด้านบน แล้วกด <strong>"+ สร้างรอบประกบคู่ใหม่"</strong> เพื่อเริ่มแข่ง</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: STANDINGS & ANNOUNCEMENT -->
+      <section id="tab-standings" class="tab-panel">
+        <div id="podium-section" class="podium-grid" style="display: none;"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>ตารางคะแนนรวม (Standings)</h2>
+              <p class="muted-sm">จัดอันดับตาม: ชนะ (W) → ผลต่างคะแนนสะสม (Spread +/-) → คะแนนรวม (PF)</p>
+            </div>
+            <div class="header-tools">
+              <button id="btn-share-from-standings" class="btn btn-primary btn-sm">🔗 ส่งลิงก์ดูคะแนน</button>
+              <button id="btn-open-projector-standings" class="btn btn-accent btn-sm">📺 ขึ้นจอประกาศผล</button>
+              <button id="btn-export-csv" class="btn btn-outline btn-sm">📊 Export CSV</button>
+              <button id="btn-print-standings" class="btn btn-outline btn-sm">🖨️ พิมพ์ผล</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table standings-table">
+              <thead>
+                <tr>
+                  <th style="width: 64px; text-align: center;">อันดับ</th>
+                  <th>ผู้เข้าแข่งขัน</th>
+                  <th>โรงเรียน / สังกัด</th>
+                  <th class="num">แข่ง</th>
+                  <th class="num">ชนะ</th>
+                  <th class="num">เสมอ</th>
+                  <th class="num">แพ้</th>
+                  <th class="num">ผลต่าง (+/-)</th>
+                  <th class="num">คะแนนได้</th>
+                  <th class="num">คะแนนเสีย</th>
+                  <th>ผลแต่ละรอบ</th>
+                </tr>
+              </thead>
+              <tbody id="standings-tbody">
+                <tr>
+                  <td colspan="11" class="empty-state">ยังไม่มีข้อมูลคะแนน</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PROJECTOR / ANNOUNCEMENT OVERLAY -->
+  <div id="projector-modal" class="projector-overlay" aria-hidden="true">
+    <div class="projector-header">
+      <div class="projector-title-group">
+        <span class="live-dot"></span>
+        <div>
+          <div id="proj-tournament-name" class="proj-title"></div>
+          <div id="proj-subtitle" class="proj-sub"></div>
+        </div>
+      </div>
+      <div class="projector-controls">
+        <div class="segmented">
+          <button id="proj-mode-standings" class="seg-btn active">🏆 ประกาศอันดับ</button>
+          <button id="proj-mode-pairings" class="seg-btn">📋 ตารางประกบคู่</button>
+        </div>
+        <select id="proj-round-select" class="proj-select" style="display: none;"></select>
+        <button id="proj-fullscreen" class="btn btn-ghost-light btn-sm">⛶ เต็มจอ</button>
+        <button id="proj-close" class="btn btn-danger btn-sm">✕ ปิดจอ</button>
+      </div>
+    </div>
+    <div id="projector-body" class="projector-body"></div>
+  </div>
+
+  <!-- EXPORT / IMPORT MODAL -->
+  <div id="backup-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>สำรองและนำเข้าข้อมูลการแข่งขัน</h3>
+        <button id="backup-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-sm">ข้อมูลทั้งหมดถูกบันทึกอัตโนมัติในเบราว์เซอร์นี้ คุณสามารถดาวน์โหลดไฟล์สำรอง (JSON) เพื่อย้ายไปเครื่องอื่น หรือส่งออกตารางคะแนนเป็น CSV เพื่อเปิดใน Excel</p>
+        <div class="backup-actions">
+          <button id="btn-download-json" class="btn btn-primary">⬇ ดาวน์โหลดไฟล์สำรอง (.json)</button>
+          <label class="btn btn-outline file-btn">
+            ⬆ นำเข้าไฟล์สำรอง (.json)
+            <input id="input-import-json" type="file" accept=".json" hidden />
+          </label>
+          <button id="btn-modal-csv" class="btn btn-outline">📊 ส่งออกตารางคะแนนรุ่นนี้ (.csv)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHARE LINK MODAL -->
+  <div id="share-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>🔗 ส่งลิงก์ให้ดูคะแนน (อ่านอย่างเดียว)</h3>
+        <button id="share-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-sm">ส่งลิงก์นี้ให้ผู้เข้าแข่งขันหรือผู้ชมเปิดดู <strong>ตารางอันดับ</strong> และ <strong>ผลประกบคู่</strong> ของรุ่น <strong id="share-div-name"></strong> ได้ทันที (ไม่สามารถแก้ไขคะแนนได้)</p>
+        <div class="share-url-row">
+          <input id="share-url-input" type="text" readonly />
+          <button id="btn-copy-share-url" class="btn btn-primary">คัดลอกลิงก์</button>
+        </div>
+        <div class="share-footer">
+          <button id="btn-preview-share" class="btn btn-outline btn-sm">👁️ เปิดดูหน้าผู้ชม</button>
+          <span id="share-file-warning" class="share-warning" style="display: none;">
+            ⚠️ ตอนนี้เปิดจากไฟล์ในเครื่อง (<code>file://</code>) หากจะส่งให้มือถือคนอื่นเปิดได้ ให้นำโฟลเดอร์นี้ขึ้นเว็บฟรี (เช่น GitHub Pages / Netlify Drop) แล้วค่อยกดคัดลอกลิงก์ครับ
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- READ-ONLY PUBLIC VIEWER SHELL -->
+  <div id="public-viewer" class="public-viewer" style="display: none;">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="tile-logo" aria-hidden="true">
+            <span>C</span><sub>3</sub>
+          </div>
+          <div>
+            <h1 id="pub-title"></h1>
+            <p class="subtitle" id="pub-subtitle"></p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="readonly-badge">👁️ โหมดดูผลคะแนน</span>
+          <button id="btn-exit-public" class="btn btn-outline btn-sm">เข้าโหมดผู้จัดแข่ง</button>
+        </div>
+      </header>
+
+      <nav class="tabs">
+        <button class="tab active" id="pub-tab-standings">🏆 ตารางคะแนน &amp; อันดับ</button>
+        <button class="tab" id="pub-tab-pairings">📋 ผลประกบคู่แต่ละรอบ</button>
+      </nav>
+
+      <div id="pub-panel-standings">
+        <div id="pub-podium" class="podium-grid" style="display: none;"></div>
+        <div class="card">
+          <div class="card-header">
+            <h2>ตารางคะแนนรวม</h2>
+            <input id="pub-standings-search" type="search" class="input-sm" placeholder="ค้นหาชื่อ / สังกัด..." />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table standings-table">
+              <thead>
+                <tr>
+                  <th style="width: 64px; text-align: center;">อันดับ</th>
+                  <th>ผู้เข้าแข่งขัน</th>
+                  <th>โรงเรียน / สังกัด</th>
+                  <th class="num">แข่ง</th>
+                  <th class="num">ชนะ</th>
+                  <th class="num">เสมอ</th>
+                  <th class="num">แพ้</th>
+                  <th class="num">ผลต่าง (+/-)</th>
+                  <th class="num">คะแนนได้</th>
+                  <th>ผลแต่ละรอบ</th>
+                </tr>
+              </thead>
+              <tbody id="pub-standings-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="pub-panel-pairings" style="display: none;">
+        <div class="card control-bar">
+          <div class="round-controls">
+            <div class="round-pills" id="pub-round-pills"></div>
+            <input id="pub-pairing-search" type="search" class="input-sm" placeholder="ค้นหาโต๊ะ / ชื่อ..." />
+          </div>
+        </div>
+        <div id="pub-pairings-container" class="pairings-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
