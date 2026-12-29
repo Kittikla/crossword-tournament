@@ -268,67 +268,161 @@
     </div>
   </div>
 
-  <!-- READ-ONLY PUBLIC VIEWER SHELL -->
+  <!-- READ-ONLY PUBLIC VIEWER SHELL (ct-we.com Tournament Control Style) -->
   <div id="public-viewer" class="public-viewer" style="display: none;">
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="brand">
-          <div class="tile-logo" aria-hidden="true">
-            <span>C</span><sub>3</sub>
-          </div>
+    <header class="ct-topbar">
+      <div class="ct-topbar-inner">
+        <div class="ct-brand">
+          <button id="pub-btn-home" class="ct-icon-btn" title="กลับหน้าเลือกรุ่น" style="display: none;">←</button>
+          <div class="ct-trophy">🏆</div>
           <div>
-            <h1 id="pub-title"></h1>
-            <p class="subtitle" id="pub-subtitle"></p>
+            <div id="pub-title" class="ct-title"></div>
+            <div id="pub-subtitle" class="ct-subtitle"></div>
           </div>
         </div>
-        <div class="topbar-actions">
-          <span class="readonly-badge">👁️ โหมดดูผลคะแนน</span>
-          <button id="btn-exit-public" class="btn btn-outline btn-sm">เข้าโหมดผู้จัดแข่ง</button>
-        </div>
-      </header>
-
-      <nav class="tabs">
-        <button class="tab active" id="pub-tab-standings">🏆 ตารางคะแนน &amp; อันดับ</button>
-        <button class="tab" id="pub-tab-pairings">📋 ผลประกบคู่แต่ละรอบ</button>
-      </nav>
-
-      <div id="pub-panel-standings">
-        <div id="pub-podium" class="podium-grid" style="display: none;"></div>
-        <div class="card">
-          <div class="card-header">
-            <h2>ตารางคะแนนรวม</h2>
-            <input id="pub-standings-search" type="search" class="input-sm" placeholder="ค้นหาชื่อ / สังกัด..." />
+        <div class="ct-top-right">
+          <div class="ct-search-wrap">
+            <span class="ct-search-icon">🔍</span>
+            <input id="pub-global-search" type="search" placeholder="ค้นหาชื่อ หรือ โรงเรียน..." />
           </div>
-          <div class="table-wrap">
-            <table class="data-table standings-table">
-              <thead>
-                <tr>
-                  <th style="width: 64px; text-align: center;">อันดับ</th>
-                  <th>ผู้เข้าแข่งขัน</th>
-                  <th>โรงเรียน / สังกัด</th>
-                  <th class="num">แข่ง</th>
-                  <th class="num">ชนะ</th>
-                  <th class="num">เสมอ</th>
-                  <th class="num">แพ้</th>
-                  <th class="num">ผลต่าง (+/-)</th>
-                  <th class="num">คะแนนได้</th>
-                  <th>ผลแต่ละรอบ</th>
-                </tr>
-              </thead>
-              <tbody id="pub-standings-tbody"></tbody>
-            </table>
+          <button id="btn-exit-public" class="ct-ghost-btn">โหมดผู้จัด</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Home: Division Grid -->
+    <div id="pub-home-view" class="ct-container" style="display: none;">
+      <div class="ct-home-header">
+        <h2>เลือกรุ่นการแข่งขัน</h2>
+        <span id="pub-home-timestamp" class="ct-muted"></span>
+      </div>
+      <div id="pub-divisions-grid" class="ct-div-grid"></div>
+    </div>
+
+    <!-- Division Sub-bar + 3-Panel Dashboard -->
+    <div id="pub-division-view" style="display: none;">
+      <div class="ct-subbar">
+        <div class="ct-subbar-inner">
+          <div class="ct-subbar-left">
+            <span id="pub-filter-chip" class="ct-filter-chip" style="display: none;">
+              กรอง: <strong id="pub-filter-label"></strong>
+              <button id="pub-clear-filter" class="ct-chip-clear">✕ แสดงทั้งหมด</button>
+            </span>
+            <span id="pub-status-pill" class="ct-status-pill">● อัปเดตล่าสุด</span>
+          </div>
+          <div class="ct-subbar-right">
+            <label for="pub-round-select" class="ct-muted">เลือกเกม:</label>
+            <select id="pub-round-select" class="ct-select"></select>
           </div>
         </div>
       </div>
 
-      <div id="pub-panel-pairings" style="display: none;">
-        <div class="card control-bar">
-          <div class="round-controls">
-            <div class="round-pills" id="pub-round-pills"></div>
-            <input id="pub-pairing-search" type="search" class="input-sm" placeholder="ค้นหาโต๊ะ / ชื่อ..." />
+      <div class="ct-container">
+        <div class="ct-three-col">
+          <!-- Panel 1: Standings -->
+          <section class="ct-panel">
+            <div class="ct-panel-head">
+              <div id="pub-standings-title" class="ct-panel-title">อันดับ</div>
+              <div id="pub-standings-time" class="ct-panel-meta"></div>
+            </div>
+            <div class="ct-panel-body">
+              <table class="ct-table">
+                <thead>
+                  <tr>
+                    <th style="width: 48px; text-align: center;">อันดับ</th>
+                    <th>นักกีฬา</th>
+                    <th class="num" style="width: 54px;">ชนะ</th>
+                    <th class="num" style="width: 68px;">ผลต่าง</th>
+                  </tr>
+                </thead>
+                <tbody id="pub-standings-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Panel 2: Pairings -->
+          <section class="ct-panel">
+            <div class="ct-panel-head">
+              <div id="pub-pairings-title" class="ct-panel-title">คู่แข่งขัน</div>
+              <div id="pub-pairings-meta" class="ct-panel-meta"></div>
+            </div>
+            <div class="ct-panel-body">
+              <table class="ct-table">
+                <thead>
+                  <tr>
+                    <th style="width: 44px; text-align: center;">โต๊ะ</th>
+                    <th>ผู้เล่น (เริ่มก่อน)</th>
+                    <th>ผู้เล่น</th>
+                  </tr>
+                </thead>
+                <tbody id="pub-pairings-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Panel 3: Match Results -->
+          <section class="ct-panel">
+            <div class="ct-panel-head">
+              <div id="pub-results-title" class="ct-panel-title">ผลการแข่งขัน</div>
+              <div id="pub-results-time" class="ct-panel-meta"></div>
+            </div>
+            <div class="ct-panel-body">
+              <table class="ct-table">
+                <thead>
+                  <tr>
+                    <th style="width: 44px; text-align: center;">โต๊ะ</th>
+                    <th>ผู้เล่น</th>
+                    <th class="num" style="width: 58px;">คะแนน</th>
+                    <th class="num" style="width: 58px;">ผลต่าง</th>
+                  </tr>
+                </thead>
+                <tbody id="pub-results-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Player Detail Modal -->
+    <div id="pub-player-modal" class="modal-backdrop" aria-hidden="true">
+      <div class="modal-card modal-lg ct-player-modal">
+        <div class="ct-pm-header">
+          <div>
+            <div id="pm-division" class="ct-pm-div"></div>
+            <h3 id="pm-name" class="ct-pm-name"></h3>
+            <button id="pm-school" class="ct-school-link" title="คลิกเพื่อกรองตามโรงเรียนนี้"></button>
+          </div>
+          <button id="pm-close" class="btn btn-ghost btn-sm">✕</button>
+        </div>
+        <div class="ct-pm-metrics">
+          <div class="ct-metric">
+            <div class="ct-metric-label">อันดับ</div>
+            <div id="pm-rank" class="ct-metric-val"></div>
+          </div>
+          <div class="ct-metric">
+            <div class="ct-metric-label">คะแนนชนะ</div>
+            <div id="pm-wins" class="ct-metric-val"></div>
+          </div>
+          <div class="ct-metric">
+            <div class="ct-metric-label">ผลต่างสะสม</div>
+            <div id="pm-spread" class="ct-metric-val"></div>
           </div>
         </div>
-        <div id="pub-pairings-container" class="pairings-grid"></div>
+        <div class="ct-pm-history-title">ประวัติการแข่งขัน</div>
+        <div class="table-wrap">
+          <table class="ct-table">
+            <thead>
+              <tr>
+                <th style="width: 56px; text-align: center;">เกม</th>
+                <th>คู่แข่ง</th>
+                <th class="num" style="width: 96px;">คะแนน</th>
+                <th style="width: 72px; text-align: center;">ผล</th>
+              </tr>
+            </thead>
+            <tbody id="pm-history-tbody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
