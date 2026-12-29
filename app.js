@@ -750,40 +750,131 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-// ---- Shareable Read-Only Link (ct-we.com style) ----
-function encodeSharePayload(appState) {
-  const nonEmpty = appState.divisions.filter((d) => d.players.length > 0);
-  const divsToShare = nonEmpty.length ? nonEmpty : [getDivision()];
-  const payload = {
-    t: appState.title,
-    ts: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
-    a: appState.activeDivisionId,
-    ds: divsToShare.map((div) => ({
-      i: div.id,
-      n: div.name,
-      p: div.players.map((p) => [p.id, p.name, p.org || '']),
-      r: div.rounds.map((r) => [
-        r.number,
-        r.matches.map((m) => [m.table, m.p1Id, m.p2Id, m.s1, m.s2, m.isBye ? 1 : 0]),
-      ]),
-    })),
-  };
-  const json = JSON.stringify(payload);
-  const bytes = new TextEncoder().encode(json);
+// ---- Shareable Read-Only Link (ct-we.com style + deflate compression) ----
+function bytesToBase64Url(bytes) {
   let binary = '';
-  bytes.forEach((b) => (binary += String.fromCharCode(b)));
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function decodeSharePayload(encoded) {
-  try {
-    let b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
-    while (b64.length % 4) b64 += '=';
-    const binary = atob(b64);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    const json = new TextDecoder().decode(bytes);
-    const raw = JSON.parse(json);
+function base64UrlToBytes(str) {
+  let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const binary = atob(b64);
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
 
+async function compressBytes(bytes) {
+  if (typeof CompressionStream === 'undefined') return null;
+  const cs = new CompressionStream('deflate-raw');
+  const writer = cs.writable.getWriter();
+  writer.write(bytes);
+  writer.close();
+  const buf = await new Response(cs.readable).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function decompressBytes(bytes) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  writer.write(bytes);
+  writer.close();
+  const buf = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function encodeSharePayload(appState) {
+  const nonEmpty = appState.divisions.filter((d) => d.players.length > 0);
+  const divsToShare = nonEmpty.length ? nonEmpty : [getDivision()];
+  const activeIdx = Math.max(
+    0,
+    divsToShare.findIndex((d) => d.id === appState.activeDivisionId)
+  );
+  const payload = {
+    t: appState.title,
+    ts: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+    a: activeIdx,
+    ds: divsToShare.map((div) => {
+      const idToIdx = new Map(div.players.map((p, i) => [p.id, i]));
+      return [
+        div.name,
+        div.players.map((p) => (p.org ? [p.name, p.org] : [p.name])),
+        div.rounds.map((r) =>
+          r.matches.map((m) =>
+            m.isBye
+              ? [m.table, idToIdx.get(m.p1Id) ?? -1]
+              : [m.table, idToIdx.get(m.p1Id) ?? -1, idToIdx.get(m.p2Id) ?? -1, m.s1, m.s2]
+          )
+        ),
+      ];
+    }),
+  };
+
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const compressed = await compressBytes(bytes);
+  if (compressed && compressed.length < bytes.length) {
+    return { prefix: '#v=', data: bytesToBase64Url(compressed) };
+  }
+  return { prefix: '#view=', data: bytesToBase64Url(bytes) };
+}
+
+async function decodeSharePayload(prefix, encoded) {
+  try {
+    let bytes = base64UrlToBytes(encoded);
+    if (prefix === '#v=') {
+      bytes = await decompressBytes(bytes);
+      if (!bytes) return null;
+    }
+    const raw = JSON.parse(new TextDecoder().decode(bytes));
+
+    // Compact array format (ds entries are arrays [name, players, rounds])
+    if (Array.isArray(raw.ds) && Array.isArray(raw.ds[0])) {
+      const divisions = raw.ds.map(([name, players, rounds], dIdx) => ({
+        id: `d-${dIdx}`,
+        name: name || '',
+        players: (players || []).map(([pName, org], pIdx) => ({
+          id: `p-${dIdx}-${pIdx}`,
+          name: pName || '',
+          org: org || '',
+        })),
+        rounds: (rounds || []).map((matches, rIdx) => ({
+          id: `r-${rIdx + 1}`,
+          number: rIdx + 1,
+          matches: (matches || []).map((m) => {
+            if (m.length === 2) {
+              return {
+                id: `m-${rIdx + 1}-${m[0]}`,
+                table: m[0],
+                p1Id: `p-${dIdx}-${m[1]}`,
+                p2Id: null,
+                s1: 50,
+                s2: 0,
+                isBye: true,
+              };
+            }
+            return {
+              id: `m-${rIdx + 1}-${m[0]}`,
+              table: m[0],
+              p1Id: `p-${dIdx}-${m[1]}`,
+              p2Id: `p-${dIdx}-${m[2]}`,
+              s1: m[3],
+              s2: m[4],
+              isBye: false,
+            };
+          }),
+        })),
+      }));
+      const activeDiv = divisions[raw.a] || divisions[0];
+      return {
+        title: raw.t || 'ผลการแข่งขันครอสเวิร์ด',
+        timestamp: raw.ts || '',
+        activeDivisionId: activeDiv?.id,
+        divisions,
+      };
+    }
+
+    // Legacy formats
     const divisions = raw.ds
       ? raw.ds.map((d) => ({
           id: d.i,
@@ -835,21 +926,23 @@ function decodeSharePayload(encoded) {
   }
 }
 
-function buildShareUrl() {
-  const encoded = encodeSharePayload(state);
+async function buildShareUrl() {
+  const { prefix, data } = await encodeSharePayload(state);
   const base = window.location.href.split('#')[0];
-  return `${base}#view=${encoded}`;
+  return `${base}${prefix}${data}`;
 }
 
-function openShareModal() {
+async function openShareModal() {
   const div = getDivision();
   const modal = document.getElementById('share-modal');
   document.getElementById('share-div-name').textContent = div.name;
-  document.getElementById('share-url-input').value = buildShareUrl();
+  const input = document.getElementById('share-url-input');
+  input.value = 'กำลังสร้างลิงก์...';
   document.getElementById('share-file-warning').style.display =
     window.location.protocol === 'file:' ? 'block' : 'none';
   modal.classList.add('open');
   modal.setAttribute('aria-hidden', 'false');
+  input.value = await buildShareUrl();
 }
 
 let sharedData = null;
@@ -862,16 +955,17 @@ function getPubDivision() {
   return sharedData.divisions.find((d) => d.id === pubDivisionId) || sharedData.divisions[0];
 }
 
-function checkPublicViewerHash() {
+async function checkPublicViewerHash() {
   const hash = window.location.hash || '';
-  if (!hash.startsWith('#view=')) {
+  const prefix = hash.startsWith('#v=') ? '#v=' : hash.startsWith('#view=') ? '#view=' : null;
+  if (!prefix) {
     document.querySelector('.app-shell').style.display = 'block';
     document.getElementById('public-viewer').style.display = 'none';
     sharedData = null;
     return false;
   }
 
-  const decoded = decodeSharePayload(hash.slice(6));
+  const decoded = await decodeSharePayload(prefix, hash.slice(prefix.length));
   if (!decoded) {
     showToast('ลิงก์ดูคะแนนไม่ถูกต้อง');
     return false;
@@ -1405,6 +1499,32 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-preview-share').addEventListener('click', () => {
     const url = document.getElementById('share-url-input').value;
     window.open(url, '_blank', 'noopener');
+  });
+  document.getElementById('btn-shorten-url').addEventListener('click', async () => {
+    const input = document.getElementById('share-url-input');
+    const btn = document.getElementById('btn-shorten-url');
+    const longUrl = input.value;
+    if (!longUrl || !longUrl.startsWith('http')) {
+      showToast('ต้องเปิดผ่านเว็บออนไลน์ (https://) ก่อนจึงจะย่อลิงก์สั้นได้');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'กำลังย่อลิงก์...';
+    try {
+      const res = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(longUrl)}`);
+      const data = await res.json();
+      if (data.shorturl) {
+        input.value = data.shorturl;
+        showToast('ย่อลิงก์สั้นเรียบร้อย!');
+      } else {
+        throw new Error(data.errormessage || 'failed');
+      }
+    } catch {
+      showToast('ย่อลิงก์ไม่สำเร็จ (ใช้ลิงก์แบบบีบอัดด้านบนแทนได้เลย)');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✂️ ย่อลิงก์ให้สั้นลง';
+    }
   });
 
   // Public viewer controls (ct-we.com style)
