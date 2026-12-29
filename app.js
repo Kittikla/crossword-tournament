@@ -750,16 +750,23 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-// ---- Shareable Read-Only Link ----
-function encodeSharePayload(title, div) {
+// ---- Shareable Read-Only Link (ct-we.com style) ----
+function encodeSharePayload(appState) {
+  const nonEmpty = appState.divisions.filter((d) => d.players.length > 0);
+  const divsToShare = nonEmpty.length ? nonEmpty : [getDivision()];
   const payload = {
-    t: title,
-    d: div.name,
-    p: div.players.map((p) => [p.id, p.name, p.org || '']),
-    r: div.rounds.map((r) => [
-      r.number,
-      r.matches.map((m) => [m.table, m.p1Id, m.p2Id, m.s1, m.s2, m.isBye ? 1 : 0]),
-    ]),
+    t: appState.title,
+    ts: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+    a: appState.activeDivisionId,
+    ds: divsToShare.map((div) => ({
+      i: div.id,
+      n: div.name,
+      p: div.players.map((p) => [p.id, p.name, p.org || '']),
+      r: div.rounds.map((r) => [
+        r.number,
+        r.matches.map((m) => [m.table, m.p1Id, m.p2Id, m.s1, m.s2, m.isBye ? 1 : 0]),
+      ]),
+    })),
   };
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
@@ -776,26 +783,52 @@ function decodeSharePayload(encoded) {
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
     const json = new TextDecoder().decode(bytes);
     const raw = JSON.parse(json);
+
+    const divisions = raw.ds
+      ? raw.ds.map((d) => ({
+          id: d.i,
+          name: d.n || '',
+          players: (d.p || []).map(([id, name, org]) => ({ id, name, org })),
+          rounds: (d.r || []).map(([number, matches]) => ({
+            id: `r-${number}`,
+            number,
+            matches: (matches || []).map(([table, p1Id, p2Id, s1, s2, isBye]) => ({
+              id: `m-${number}-${table}`,
+              table,
+              p1Id,
+              p2Id,
+              s1,
+              s2,
+              isBye: Boolean(isBye),
+            })),
+          })),
+        }))
+      : [
+          {
+            id: 'shared',
+            name: raw.d || '',
+            players: (raw.p || []).map(([id, name, org]) => ({ id, name, org })),
+            rounds: (raw.r || []).map(([number, matches]) => ({
+              id: `r-${number}`,
+              number,
+              matches: (matches || []).map(([table, p1Id, p2Id, s1, s2, isBye]) => ({
+                id: `m-${number}-${table}`,
+                table,
+                p1Id,
+                p2Id,
+                s1,
+                s2,
+                isBye: Boolean(isBye),
+              })),
+            })),
+          },
+        ];
+
     return {
       title: raw.t || 'ผลการแข่งขันครอสเวิร์ด',
-      div: {
-        id: 'shared',
-        name: raw.d || '',
-        players: (raw.p || []).map(([id, name, org]) => ({ id, name, org })),
-        rounds: (raw.r || []).map(([number, matches]) => ({
-          id: `r-${number}`,
-          number,
-          matches: (matches || []).map(([table, p1Id, p2Id, s1, s2, isBye]) => ({
-            id: `m-${number}-${table}`,
-            table,
-            p1Id,
-            p2Id,
-            s1,
-            s2,
-            isBye: Boolean(isBye),
-          })),
-        })),
-      },
+      timestamp: raw.ts || '',
+      activeDivisionId: raw.a || divisions[0]?.id,
+      divisions,
     };
   } catch {
     return null;
@@ -803,8 +836,7 @@ function decodeSharePayload(encoded) {
 }
 
 function buildShareUrl() {
-  const div = getDivision();
-  const encoded = encodeSharePayload(state.title, div);
+  const encoded = encodeSharePayload(state);
   const base = window.location.href.split('#')[0];
   return `${base}#view=${encoded}`;
 }
@@ -821,7 +853,14 @@ function openShareModal() {
 }
 
 let sharedData = null;
+let pubDivisionId = null;
 let pubRoundIndex = 0;
+let pubFilterQuery = '';
+
+function getPubDivision() {
+  if (!sharedData) return null;
+  return sharedData.divisions.find((d) => d.id === pubDivisionId) || sharedData.divisions[0];
+}
 
 function checkPublicViewerHash() {
   const hash = window.location.hash || '';
@@ -839,191 +878,294 @@ function checkPublicViewerHash() {
   }
 
   sharedData = decoded;
-  pubRoundIndex = Math.max(0, decoded.div.rounds.length - 1);
+  pubDivisionId = decoded.activeDivisionId || decoded.divisions[0]?.id;
+  const div = getPubDivision();
+  pubRoundIndex = Math.max(0, (div?.rounds.length || 1) - 1);
+  pubFilterQuery = '';
+  document.getElementById('pub-global-search').value = '';
+
   document.querySelector('.app-shell').style.display = 'none';
   document.getElementById('public-viewer').style.display = 'block';
-  renderPublicViewer();
+  renderPublicDivisionView();
   return true;
 }
 
-function renderPublicViewer() {
+function showPublicHome() {
   if (!sharedData) return;
-  const { title, div } = sharedData;
-  document.getElementById('pub-title').textContent = title;
-  document.getElementById('pub-subtitle').textContent = `${div.name} • ผู้เข้าแข่งขัน ${div.players.length} คน • แข่งแล้ว ${div.rounds.length} รอบ`;
+  document.getElementById('pub-btn-home').style.display = 'none';
+  document.getElementById('pub-home-view').style.display = 'block';
+  document.getElementById('pub-division-view').style.display = 'none';
+  document.getElementById('pub-title').textContent = sharedData.title;
+  document.getElementById('pub-subtitle').textContent = 'Tournament Control • ระบบรายงานผลคะแนน';
+  document.getElementById('pub-home-timestamp').textContent = sharedData.timestamp
+    ? `เผยแพร่ ${sharedData.timestamp} น.`
+    : '';
 
-  renderPublicStandings();
-  renderPublicPairings();
+  const grid = document.getElementById('pub-divisions-grid');
+  grid.innerHTML = sharedData.divisions
+    .map(
+      (d) => `
+      <div class="ct-div-card" onclick="openPubDivision('${d.id}')">
+        <h3>${escapeHtml(d.name)}</h3>
+        <div class="ct-muted">ผู้เข้าแข่งขัน ${d.players.length} คน • แข่งแล้ว ${d.rounds.length} เกม</div>
+        <div style="margin-top:10px;"><span class="ct-status-pill">● ดูตารางคะแนน</span></div>
+      </div>`
+    )
+    .join('');
 }
 
-function renderPublicStandings() {
-  if (!sharedData) return;
-  const rows = computeStandings(sharedData.div);
-  const query = (document.getElementById('pub-standings-search').value || '').trim().toLowerCase();
-  const podiumEl = document.getElementById('pub-podium');
-  const tbody = document.getElementById('pub-standings-tbody');
+window.openPubDivision = function (divId) {
+  pubDivisionId = divId;
+  const div = getPubDivision();
+  pubRoundIndex = Math.max(0, (div?.rounds.length || 1) - 1);
+  renderPublicDivisionView();
+};
 
-  const hasPlayed = rows.some((r) => r.played > 0);
-  if (hasPlayed && rows.length >= 1) {
-    const medals = ['🥇', '🥈', '🥉'];
-    podiumEl.style.display = 'grid';
-    podiumEl.innerHTML = rows
-      .slice(0, 3)
-      .map(
-        (r, i) => `
-        <div class="podium-card rank-${i + 1}">
-          <div class="medal">${medals[i]}</div>
-          <div>
-            <div class="muted-sm">อันดับที่ ${i + 1}</div>
-            <div class="podium-name">${escapeHtml(r.player.name)}</div>
-            <div class="muted-sm">${escapeHtml(r.player.org || '-')}</div>
-            <div class="podium-stats">ชนะ ${r.wins}${r.draws ? ` เสมอ ${r.draws}` : ''} • ผลต่าง ${formatSpread(r.spread)}</div>
-          </div>
-        </div>`
-      )
-      .join('');
+function renderPublicDivisionView() {
+  if (!sharedData) return;
+  const div = getPubDivision();
+  if (!div) return;
+
+  document.getElementById('pub-home-view').style.display = 'none';
+  document.getElementById('pub-division-view').style.display = 'block';
+  document.getElementById('pub-btn-home').style.display =
+    sharedData.divisions.length > 1 ? 'inline-flex' : 'none';
+
+  document.getElementById('pub-title').textContent = sharedData.title;
+  document.getElementById('pub-subtitle').textContent = `Crossword · ${div.name}`;
+
+  const timeText = sharedData.timestamp ? `เผยแพร่ ${sharedData.timestamp} น.` : '';
+  document.getElementById('pub-status-pill').textContent = `● ${timeText || 'อัปเดตล่าสุด'}`;
+
+  const roundSelect = document.getElementById('pub-round-select');
+  if (div.rounds.length === 0) {
+    roundSelect.innerHTML = `<option value="0">ยังไม่มีเกม</option>`;
   } else {
-    podiumEl.style.display = 'none';
+    if (pubRoundIndex >= div.rounds.length) pubRoundIndex = div.rounds.length - 1;
+    roundSelect.innerHTML = div.rounds
+      .map((r, idx) => `<option value="${idx}" ${idx === pubRoundIndex ? 'selected' : ''}>เกม ${r.number}</option>`)
+      .join('');
   }
 
-  const filtered = rows
-    .map((r, idx) => ({ r, rank: idx + 1 }))
-    .filter(({ r }) => !query || r.player.name.toLowerCase().includes(query) || (r.player.org || '').toLowerCase().includes(query));
+  const chip = document.getElementById('pub-filter-chip');
+  if (pubFilterQuery) {
+    chip.style.display = 'inline-flex';
+    document.getElementById('pub-filter-label').textContent = `"${pubFilterQuery}"`;
+  } else {
+    chip.style.display = 'none';
+  }
 
-  if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">ไม่พบข้อมูล</td></tr>`;
+  const slicedDiv = { ...div, rounds: div.rounds.slice(0, pubRoundIndex + 1) };
+  const rows = computeStandings(slicedDiv);
+  const q = pubFilterQuery.trim().toLowerCase();
+  const isMatch = (p) =>
+    q && (p.name.toLowerCase().includes(q) || (p.org || '').toLowerCase().includes(q));
+
+  // Panel 1: Standings
+  const roundNum = div.rounds[pubRoundIndex]?.number || 0;
+  document.getElementById('pub-standings-title').textContent = roundNum
+    ? `อันดับ · หลังเกม ${roundNum}`
+    : 'อันดับผู้เข้าแข่งขัน';
+  document.getElementById('pub-standings-time').textContent = timeText;
+
+  const standingsBody = document.getElementById('pub-standings-tbody');
+  const displayRows = q
+    ? rows.map((r, i) => ({ r, rank: i + 1 })).filter(({ r }) => isMatch(r.player))
+    : rows.map((r, i) => ({ r, rank: i + 1 }));
+
+  if (!displayRows.length) {
+    standingsBody.innerHTML = `<tr><td colspan="4" class="empty-state">ไม่พบข้อมูล</td></tr>`;
+  } else {
+    standingsBody.innerHTML = displayRows
+      .map(({ r, rank }) => {
+        const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank;
+        const spreadCls = r.spread > 0 ? 'spread-pos' : r.spread < 0 ? 'spread-neg' : 'spread-zero';
+        return `
+        <tr class="${q ? 'ct-highlight' : ''}">
+          <td class="rank-cell">${medal}</td>
+          <td>
+            <button class="ct-player-btn" onclick="openPublicPlayerModal('${r.player.id}')">${escapeHtml(r.player.name)}</button>
+            ${r.player.org ? `<span class="ct-school-sub" onclick="setPubFilter('${escapeHtml(r.player.org).replace(/'/g, "\\'")}')">${escapeHtml(r.player.org)}</span>` : ''}
+          </td>
+          <td class="num"><strong>${r.points}</strong></td>
+          <td class="num ${spreadCls}"><strong>${formatSpread(r.spread)}</strong></td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  // Panel 2 & 3: Pairings & Results
+  const round = div.rounds[pubRoundIndex];
+  const pairingsBody = document.getElementById('pub-pairings-tbody');
+  const resultsBody = document.getElementById('pub-results-tbody');
+
+  document.getElementById('pub-pairings-title').textContent = round ? `คู่แข่งขัน · เกม ${round.number}` : 'คู่แข่งขัน';
+  document.getElementById('pub-pairings-meta').textContent = round ? `${round.matches.length} โต๊ะ` : '';
+  document.getElementById('pub-results-title').textContent = round ? `ผลการแข่งขัน · เกม ${round.number}` : 'ผลการแข่งขัน';
+  document.getElementById('pub-results-time').textContent = timeText;
+
+  if (!round || !round.matches.length) {
+    pairingsBody.innerHTML = `<tr><td colspan="3" class="empty-state">ยังไม่มีคู่แข่งขัน</td></tr>`;
+    resultsBody.innerHTML = `<tr><td colspan="4" class="empty-state">ยังไม่มีผลการแข่งขัน</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = filtered
-    .map(({ r, rank }) => {
-      const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank;
-      const spreadClass = r.spread > 0 ? 'spread-pos' : r.spread < 0 ? 'spread-neg' : 'spread-zero';
-      const chips = r.history
-        .map((h) => {
-          const cls = h.type === 'W' ? 'chip-w' : h.type === 'L' ? 'chip-l' : h.type === 'D' ? 'chip-d' : 'chip-b';
-          return `<span class="chip ${cls}" title="รอบ ${h.round}: ${formatSpread(h.spread)}">${h.type}</span>`;
-        })
-        .join('');
+  const playerMap = new Map(div.players.map((p) => [p.id, p]));
+  const visibleMatches = round.matches.filter((m) => {
+    if (!q) return true;
+    const p1 = playerMap.get(m.p1Id);
+    const p2 = playerMap.get(m.p2Id);
+    return (p1 && isMatch(p1)) || (p2 && isMatch(p2)) || String(m.table) === q;
+  });
+
+  if (!visibleMatches.length) {
+    pairingsBody.innerHTML = `<tr><td colspan="3" class="empty-state">ไม่พบคู่แข่งขันที่ค้นหา</td></tr>`;
+    resultsBody.innerHTML = `<tr><td colspan="4" class="empty-state">ไม่พบผลการแข่งขันที่ค้นหา</td></tr>`;
+    return;
+  }
+
+  pairingsBody.innerHTML = visibleMatches
+    .map((m, idx) => {
+      const p1 = playerMap.get(m.p1Id) || { id: '', name: '-', org: '' };
+      const p2 = m.isBye ? null : playerMap.get(m.p2Id) || { id: '', name: '-', org: '' };
+      const rowCls = q ? 'ct-highlight' : idx % 2 === 1 ? 'ct-pair-alt' : '';
       return `
-      <tr>
-        <td class="rank-cell">${medal}</td>
-        <td><strong>${escapeHtml(r.player.name)}</strong></td>
-        <td class="muted-sm">${escapeHtml(r.player.org || '-')}</td>
-        <td class="num">${r.played}</td>
-        <td class="num"><strong>${r.wins}</strong></td>
-        <td class="num">${r.draws}</td>
-        <td class="num">${r.losses}</td>
-        <td class="num ${spreadClass}"><strong>${formatSpread(r.spread)}</strong></td>
-        <td class="num">${r.pf}</td>
-        <td><div class="history-chips">${chips || '<span class="muted-sm">-</span>'}</div></td>
+      <tr class="${rowCls}">
+        <td class="rank-cell">${m.table}</td>
+        <td>
+          <button class="ct-player-btn" onclick="openPublicPlayerModal('${p1.id}')">${escapeHtml(p1.name)}</button>
+          ${p1.org ? `<span class="ct-school-sub" onclick="setPubFilter('${escapeHtml(p1.org).replace(/'/g, "\\'")}')">${escapeHtml(p1.org)}</span>` : ''}
+        </td>
+        <td>
+          ${
+            m.isBye
+              ? `<span class="chip chip-b">BYE (+50)</span>`
+              : `<button class="ct-player-btn" onclick="openPublicPlayerModal('${p2.id}')">${escapeHtml(p2.name)}</button>
+                 ${p2.org ? `<span class="ct-school-sub" onclick="setPubFilter('${escapeHtml(p2.org).replace(/'/g, "\\'")}')">${escapeHtml(p2.org)}</span>` : ''}`
+          }
+        </td>
+      </tr>`;
+    })
+    .join('');
+
+  resultsBody.innerHTML = visibleMatches
+    .map((m, idx) => {
+      const p1 = playerMap.get(m.p1Id) || { id: '', name: '-', org: '' };
+      const alt = q ? 'ct-highlight' : idx % 2 === 1 ? 'ct-pair-alt' : '';
+      if (m.isBye) {
+        return `
+        <tr class="${alt} ct-match-sep">
+          <td class="rank-cell">${m.table}</td>
+          <td>
+            <button class="ct-player-btn ct-win-name" onclick="openPublicPlayerModal('${p1.id}')">${escapeHtml(p1.name)}</button>
+            <span class="ct-school-sub">BYE</span>
+          </td>
+          <td class="num ct-score-win">50</td>
+          <td class="num spread-pos"><strong>+50</strong></td>
+        </tr>`;
+      }
+      const p2 = playerMap.get(m.p2Id) || { id: '', name: '-', org: '' };
+      const hasScores = m.s1 !== null && m.s1 !== '' && m.s2 !== null && m.s2 !== '';
+      const s1 = hasScores ? Number(m.s1) : null;
+      const s2 = hasScores ? Number(m.s2) : null;
+      const absDiff = hasScores ? Math.abs(s1 - s2) : null;
+      const p1Win = hasScores && s1 > s2;
+      const p2Win = hasScores && s2 > s1;
+
+      return `
+      <tr class="${alt}">
+        <td class="rank-cell" rowspan="2">${m.table}</td>
+        <td>
+          <button class="ct-player-btn ${p1Win ? 'ct-win-name' : ''}" onclick="openPublicPlayerModal('${p1.id}')">${escapeHtml(p1.name)}</button>
+        </td>
+        <td class="num ${p1Win ? 'ct-score-win' : ''}">${hasScores ? s1 : '-'}</td>
+        <td class="num" rowspan="2">${hasScores ? `±${absDiff}` : '-'}</td>
+      </tr>
+      <tr class="${alt} ct-match-sep">
+        <td>
+          <button class="ct-player-btn ${p2Win ? 'ct-win-name' : ''}" onclick="openPublicPlayerModal('${p2.id}')">${escapeHtml(p2.name)}</button>
+        </td>
+        <td class="num ${p2Win ? 'ct-score-win' : ''}">${hasScores ? s2 : '-'}</td>
       </tr>`;
     })
     .join('');
 }
 
-function renderPublicPairings() {
-  if (!sharedData) return;
-  const { div } = sharedData;
-  const pillsEl = document.getElementById('pub-round-pills');
-  const container = document.getElementById('pub-pairings-container');
+window.setPubFilter = function (text) {
+  pubFilterQuery = text || '';
+  document.getElementById('pub-global-search').value = pubFilterQuery;
+  closePublicPlayerModal();
+  renderPublicDivisionView();
+};
 
-  if (!div.rounds.length) {
-    pillsEl.innerHTML = '';
-    container.innerHTML = `<div class="card empty-card"><p class="muted-sm">ยังไม่มีรอบการประกบคู่</p></div>`;
-    return;
-  }
-
-  pillsEl.innerHTML = div.rounds
-    .map(
-      (r, idx) =>
-        `<button class="round-pill ${idx === pubRoundIndex ? 'active' : ''}" onclick="selectPubRound(${idx})">รอบที่ ${r.number}</button>`
-    )
-    .join('');
-
-  const round = div.rounds[pubRoundIndex] || div.rounds[div.rounds.length - 1];
+window.openPublicPlayerModal = function (playerId) {
+  const div = getPubDivision();
+  if (!div || !playerId) return;
+  const standings = computeStandings(div);
+  const idx = standings.findIndex((s) => s.player.id === playerId);
+  if (idx === -1) return;
+  const st = standings[idx];
   const playerMap = new Map(div.players.map((p) => [p.id, p]));
-  const query = (document.getElementById('pub-pairing-search').value || '').trim().toLowerCase();
 
-  const matches = round.matches.filter((m) => {
-    if (!query) return true;
-    const p1 = playerMap.get(m.p1Id);
-    const p2 = playerMap.get(m.p2Id);
-    return (
-      `โต๊ะ ${m.table}`.includes(query) ||
-      String(m.table) === query ||
-      (p1 && p1.name.toLowerCase().includes(query)) ||
-      (p2 && p2.name.toLowerCase().includes(query))
-    );
+  document.getElementById('pm-division').textContent = `Crossword · ${div.name}`;
+  document.getElementById('pm-name').textContent = st.player.name;
+  const schoolBtn = document.getElementById('pm-school');
+  schoolBtn.textContent = st.player.org || 'ไม่ระบุสังกัด';
+  schoolBtn.onclick = () => st.player.org && setPubFilter(st.player.org);
+
+  document.getElementById('pm-rank').textContent = `#${idx + 1}`;
+  document.getElementById('pm-wins').textContent = String(st.points);
+  const spreadEl = document.getElementById('pm-spread');
+  spreadEl.textContent = formatSpread(st.spread);
+  spreadEl.className = `ct-metric-val ${st.spread > 0 ? 'spread-pos' : st.spread < 0 ? 'spread-neg' : ''}`;
+
+  const histRows = [];
+  div.rounds.forEach((r) => {
+    const m = r.matches.find((x) => x.p1Id === playerId || x.p2Id === playerId);
+    if (!m) return;
+    if (m.isBye) {
+      histRows.push(`
+        <tr>
+          <td class="rank-cell">${r.number}</td>
+          <td class="ct-muted">BYE (ชนะบาย)</td>
+          <td class="num">50 - 0</td>
+          <td style="text-align:center;"><span class="chip chip-b">BYE</span></td>
+        </tr>`);
+      return;
+    }
+    const isP1 = m.p1Id === playerId;
+    const opp = playerMap.get(isP1 ? m.p2Id : m.p1Id) || { id: '', name: '-' };
+    const myS = isP1 ? m.s1 : m.s2;
+    const opS = isP1 ? m.s2 : m.s1;
+    const hasScores = myS !== null && myS !== '' && opS !== null && opS !== '';
+    let badge = '<span class="ct-muted">รอผล</span>';
+    if (hasScores) {
+      if (Number(myS) > Number(opS)) badge = '<span class="chip chip-w">ชนะ</span>';
+      else if (Number(myS) < Number(opS)) badge = '<span class="chip chip-l">แพ้</span>';
+      else badge = '<span class="chip chip-d">เสมอ</span>';
+    }
+    histRows.push(`
+      <tr>
+        <td class="rank-cell">${r.number}</td>
+        <td><button class="ct-player-btn" onclick="openPublicPlayerModal('${opp.id}')">${escapeHtml(opp.name)}</button></td>
+        <td class="num">${hasScores ? `${myS} - ${opS}` : '-'}</td>
+        <td style="text-align:center;">${badge}</td>
+      </tr>`);
   });
 
-  if (!matches.length) {
-    container.innerHTML = `<div class="card empty-card"><p class="muted-sm">ไม่พบโต๊ะหรือผู้เล่นที่ค้นหา</p></div>`;
-    return;
-  }
+  document.getElementById('pm-history-tbody').innerHTML =
+    histRows.join('') || `<tr><td colspan="4" class="empty-state">ยังไม่มีประวัติการแข่งขัน</td></tr>`;
 
-  container.innerHTML = matches
-    .map((m) => {
-      const p1 = playerMap.get(m.p1Id) || { name: '-', org: '' };
-      if (m.isBye) {
-        return `
-        <div class="match-card bye-card">
-          <div class="match-top">
-            <span class="table-tag">โต๊ะ ${m.table} • BYE</span>
-            <span class="status-tag done">ชนะบาย (+50)</span>
-          </div>
-          <div class="match-row">
-            <div class="player-info">
-              <div class="player-name winner">${escapeHtml(p1.name)}</div>
-              <div class="player-org">${escapeHtml(p1.org || '-')}</div>
-            </div>
-            <div class="num"><strong>50</strong></div>
-            <div class="spread-pill spread-pos">+50</div>
-          </div>
-        </div>`;
-      }
-      const p2 = playerMap.get(m.p2Id) || { name: '-', org: '' };
-      const hasScores = m.s1 !== null && m.s1 !== '' && m.s2 !== null && m.s2 !== '';
-      const s1Num = hasScores ? Number(m.s1) : null;
-      const s2Num = hasScores ? Number(m.s2) : null;
-      const diff = hasScores ? s1Num - s2Num : null;
-      return `
-      <div class="match-card ${hasScores ? 'scored' : ''}">
-        <div class="match-top">
-          <span class="table-tag">โต๊ะ ${m.table}</span>
-          <span class="status-tag ${hasScores ? 'done' : 'pending'}">${hasScores ? 'จบเกม' : 'กำลังแข่ง'}</span>
-        </div>
-        <div class="match-row">
-          <div class="player-info">
-            <div class="player-name ${hasScores && s1Num > s2Num ? 'winner' : ''}">
-              ${escapeHtml(p1.name)} <span class="first-badge">เริ่มก่อน</span>
-            </div>
-            <div class="player-org">${escapeHtml(p1.org || '-')}</div>
-          </div>
-          <div class="num"><strong>${m.s1 ?? '-'}</strong></div>
-          <div class="spread-pill ${diff === null ? 'spread-zero' : diff > 0 ? 'spread-pos' : diff < 0 ? 'spread-neg' : 'spread-zero'}">
-            ${diff === null ? '-' : diff > 0 ? `+${diff}` : diff}
-          </div>
-        </div>
-        <div class="match-row">
-          <div class="player-info">
-            <div class="player-name ${hasScores && s2Num > s1Num ? 'winner' : ''}">${escapeHtml(p2.name)}</div>
-            <div class="player-org">${escapeHtml(p2.org || '-')}</div>
-          </div>
-          <div class="num"><strong>${m.s2 ?? '-'}</strong></div>
-          <div class="spread-pill ${diff === null ? 'spread-zero' : -diff > 0 ? 'spread-pos' : -diff < 0 ? 'spread-neg' : 'spread-zero'}">
-            ${diff === null ? '-' : -diff > 0 ? `+${-diff}` : -diff}
-          </div>
-        </div>
-      </div>`;
-    })
-    .join('');
-}
-
-window.selectPubRound = function (idx) {
-  pubRoundIndex = idx;
-  renderPublicPairings();
+  const modal = document.getElementById('pub-player-modal');
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
 };
+
+function closePublicPlayerModal() {
+  const modal = document.getElementById('pub-player-modal');
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+}
 
 // ---- Event Listeners ----
 document.addEventListener('DOMContentLoaded', () => {
@@ -1266,21 +1408,23 @@ document.addEventListener('DOMContentLoaded', () => {
     window.location.hash = url.split('#')[1];
   });
 
-  // Public viewer controls
-  document.getElementById('pub-tab-standings').addEventListener('click', () => {
-    document.getElementById('pub-tab-standings').classList.add('active');
-    document.getElementById('pub-tab-pairings').classList.remove('active');
-    document.getElementById('pub-panel-standings').style.display = 'block';
-    document.getElementById('pub-panel-pairings').style.display = 'none';
+  // Public viewer controls (ct-we.com style)
+  document.getElementById('pub-btn-home').addEventListener('click', showPublicHome);
+  document.getElementById('pub-round-select').addEventListener('change', (e) => {
+    pubRoundIndex = Number(e.target.value);
+    renderPublicDivisionView();
   });
-  document.getElementById('pub-tab-pairings').addEventListener('click', () => {
-    document.getElementById('pub-tab-pairings').classList.add('active');
-    document.getElementById('pub-tab-standings').classList.remove('active');
-    document.getElementById('pub-panel-pairings').style.display = 'block';
-    document.getElementById('pub-panel-standings').style.display = 'none';
+  document.getElementById('pub-global-search').addEventListener('input', (e) => {
+    pubFilterQuery = e.target.value;
+    if (document.getElementById('pub-division-view').style.display !== 'none') {
+      renderPublicDivisionView();
+    }
   });
-  document.getElementById('pub-standings-search').addEventListener('input', renderPublicStandings);
-  document.getElementById('pub-pairing-search').addEventListener('input', renderPublicPairings);
+  document.getElementById('pub-clear-filter').addEventListener('click', () => setPubFilter(''));
+  document.getElementById('pm-close').addEventListener('click', closePublicPlayerModal);
+  document.getElementById('pub-player-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'pub-player-modal') closePublicPlayerModal();
+  });
   document.getElementById('btn-exit-public').addEventListener('click', () => {
     history.replaceState(null, '', window.location.pathname + window.location.search);
     checkPublicViewerHash();
