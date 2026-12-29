@@ -1404,8 +1404,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('btn-preview-share').addEventListener('click', () => {
     const url = document.getElementById('share-url-input').value;
-    shareModal.classList.remove('open');
-    window.location.hash = url.split('#')[1];
+    window.open(url, '_blank', 'noopener');
   });
 
   // Public viewer controls (ct-we.com style)
@@ -1424,10 +1423,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('pm-close').addEventListener('click', closePublicPlayerModal);
   document.getElementById('pub-player-modal').addEventListener('click', (e) => {
     if (e.target.id === 'pub-player-modal') closePublicPlayerModal();
-  });
-  document.getElementById('btn-exit-public').addEventListener('click', () => {
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-    checkPublicViewerHash();
   });
 
   window.addEventListener('hashchange', checkPublicViewerHash);
